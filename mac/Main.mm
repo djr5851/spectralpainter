@@ -18,6 +18,11 @@
     NSMenu* edit = [[NSMenu alloc] initWithTitle:@"Edit"];
     [menu addItemWithTitle:@"" action:NULL keyEquivalent:@""].submenu = edit;
     [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    [edit addItem:NSMenuItem.separatorItem];
+    [edit addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
     NSMenu* window = [[NSMenu alloc] initWithTitle:@"Window"];
     [menu addItemWithTitle:@"" action:NULL keyEquivalent:@""].submenu = window;
     [window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];

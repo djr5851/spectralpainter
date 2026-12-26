@@ -8,6 +8,18 @@ double frequency(double band) noexcept {
     return 55.0 * std::exp2(band / bandsPerOctave);
 }
 
+bool Brush::addNote(double semitones) noexcept {
+    if (count_ == maxNotes || !(semitones > 0 && semitones <= maxSemitones)) return false;
+    // On the log axis, multiplying the cursor frequency by 2^(s/12)
+    // is exactly a translation by s/12 octaves. Keep sub-band precision.
+    offsets_[count_++] = semitones * bandsPerOctave / 12.0;
+    return true;
+}
+
+double Brush::height() const noexcept {
+    return *std::max_element(offsets_.begin(), offsets_.begin() + count_);
+}
+
 Painting::Painting() noexcept {
     for (auto& cell : cells_) cell.store(0, std::memory_order_relaxed);
 }
@@ -32,8 +44,9 @@ void Painting::clear() {
     for (auto& cell : cells_) cell.store(0, std::memory_order_relaxed);
 }
 
-void Painting::beginStroke(Point p, bool erase) {
+void Painting::beginStroke(Point p, bool erase, const Brush& brush) {
     remember();
+    brush_ = brush;
     last_ = p;
     erase_ = erase;
     dab(p);
@@ -48,6 +61,13 @@ void Painting::lineTo(Point p) noexcept {
 }
 
 void Painting::dab(Point p) noexcept {
+    for (int i = 0; i < brush_.count(); ++i) {
+        const double y = p.y + brush_.offset(i);
+        if (y <= bands - 1) paintNote({p.x, y});
+    }
+}
+
+void Painting::paintNote(Point p) noexcept {
     const int left = std::max(0, int(std::ceil(p.x - radiusX)));
     const int right = std::min(columns - 1, int(p.x + radiusX));
     const int low = std::max(0, int(std::ceil(p.y - radiusY)));

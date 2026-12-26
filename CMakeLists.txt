@@ -21,7 +21,7 @@ if(APPLE)
     target_compile_options(mac_audio INTERFACE -fobjc-arc -Wall -Wextra)
     target_link_libraries(mac_audio INTERFACE spectral "-framework AVFAudio" "-framework Foundation")
 
-    add_executable(Painter MACOSX_BUNDLE mac/Main.mm mac/Canvas.mm)
+    add_executable(Painter MACOSX_BUNDLE mac/Main.mm mac/Canvas.mm mac/ChordPanel.mm)
     set_target_properties(Painter PROPERTIES
         OUTPUT_NAME "Spectral Painter"
         MACOSX_BUNDLE_GUI_IDENTIFIER "app.spectralpainter.standalone"

@@ -1,4 +1,5 @@
 #import "Canvas.h"
+#import "ChordPanel.h"
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
 #include <cmath>
@@ -85,7 +86,10 @@ NSTextField* readout(NSFont* font, int color) {
     std::shared_ptr<Instrument> _instrument;
     AVAudioEngine* _engine;
     NSTimer* _timer;
-    TransportButton *_play, *_undo, *_clear;
+    TransportButton *_play, *_undo, *_clear, *_plain, *_chord;
+    ChordPanel* _panel;
+    CAShapeLayer* _preview;
+    Brush _stroke;
     NSTextField *_time, *_hover;
     CALayer* _head;
     NSBitmapImageRep* _bitmap;
@@ -115,6 +119,17 @@ NSTextField* readout(NSFont* font, int color) {
     _undo = [self button:@"Undo" symbol:@"arrow.uturn.backward" action:@selector(undo:)];
     _undo.enabled = NO;
     _clear = [self button:@"Clear" symbol:@"trash" action:@selector(clear:)];
+    _plain = [self button:@"Plain" symbol:@"paintbrush.pointed.fill" action:@selector(selectBrush:)];
+    _chord = [self button:@"Chord" symbol:@"line.3.horizontal" action:@selector(selectBrush:)];
+    _plain.primary = YES;
+    _panel = [[ChordPanel alloc] initWithFrame:NSZeroRect];
+    _panel.hidden = YES;
+    [self addSubview:_panel];
+    _preview = [CAShapeLayer layer];
+    _preview.strokeColor = rgb(0xffbc98).CGColor;
+    _preview.fillColor = [rgb(0xffaa80) colorWithAlphaComponent:0.18].CGColor;
+    _preview.masksToBounds = YES;
+    [self.layer addSublayer:_preview];
     _time = readout(mono(15), 0xf1f1f5);
     _time.stringValue = @"0.000";
     _hover = readout(mono(12), 0xffb48f);
@@ -137,7 +152,21 @@ NSTextField* readout(NSFont* font, int color) {
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)isOpaque { return YES; }
 - (NSRect)plot {
-    return NSMakeRect(76, 54, self.bounds.size.width - 100, self.bounds.size.height - 168);
+    CGFloat bottom = _panel.hidden ? 56 : 120;
+    return NSMakeRect(76, bottom, self.bounds.size.width - 100, self.bounds.size.height - 114 - bottom);
+}
+
+- (void)selectBrush:(TransportButton*)sender {
+    [self.window makeFirstResponder:self];
+    _plain.primary = sender == _plain;
+    _chord.primary = sender == _chord;
+    _plain.needsDisplay = _chord.needsDisplay = YES;
+    _panel.hidden = !_chord.primary;
+    _preview.path = nil;
+    self.needsLayout = YES;
+    self.needsDisplay = YES;
+    [self updateTrackingAreas];
+    [self.window invalidateCursorRectsForView:self];
 }
 
 - (void)layout {
@@ -147,7 +176,17 @@ NSTextField* readout(NSFont* font, int color) {
     _time.frame = NSMakeRect(round(w/2) - 20, y + 7, 64, 21);
     _undo.frame = NSMakeRect(w - 209, y + 1, 88, 34);
     _clear.frame = NSMakeRect(w - 112, y + 1, 88, 34);
-    _hover.frame = NSMakeRect(w - 247, 17, 225, 18);
+    _plain.frame = NSMakeRect(24, 12, 84, 32);
+    _chord.frame = NSMakeRect(114, 12, 90, 32);
+    _panel.frame = NSMakeRect(24, 56, w - 48, 52);
+    _hover.frame = NSMakeRect(w - 194, 18, 172, 18);
+    if (!NSEqualRects(_preview.frame, self.plot)) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _preview.frame = self.plot;
+        _preview.path = nil;
+        [CATransaction commit];
+    }
 }
 
 - (void)drawRect:(NSRect)dirty {
@@ -162,8 +201,8 @@ NSTextField* readout(NSFont* font, int color) {
     label(@"Spectral Painter", NSMakePoint(65, h - 50), [NSFont systemFontOfSize:19 weight:NSFontWeightSemibold], 0xf5f4f9);
     label([NSString stringWithFormat:@"/  %.3f s", seconds],
           NSMakePoint(round(w/2) + 52, h - 50), mono(14), 0xa4a5b1);
-    label(@"Drag to paint     ·     Right-drag to erase     ·     Space to play / stop",
-          NSMakePoint(NSMinX(plot), 27), [NSFont systemFontOfSize:12 weight:NSFontWeightMedium], 0xa4a5b1);
+    label(@"Drag to paint    ·    Right-drag to erase    ·    Space to play / stop",
+          NSMakePoint(225, 28), [NSFont systemFontOfSize:12 weight:NSFontWeightMedium], 0xa4a5b1);
     label(@"Hz", NSMakePoint(60, NSMaxY(plot)+17), mono(11), 0xa4a5b1, 1);
     fill(plot, 6, 0x0b0c12);
     for (int i = 0; i <= 32; ++i) {
@@ -193,7 +232,7 @@ NSTextField* readout(NSFont* font, int color) {
     const int x0 = std::max(0, int(std::min(a.x,b.x) - Painting::radiusX));
     const int x1 = std::min(columns, int(std::max(a.x,b.x) + Painting::radiusX + 1));
     const int y0 = std::max(0, int(std::min(a.y,b.y) - Painting::radiusY));
-    const int y1 = std::min(bands, int(std::max(a.y,b.y) + Painting::radiusY + 1));
+    const int y1 = std::min(bands, int(std::max(a.y,b.y) + _stroke.height() + Painting::radiusY + 1));
     auto* pixels = reinterpret_cast<Pixel*>(_bitmap.bitmapData);
     for (int x = x0; x < x1; ++x)
         for (int y = y0; y < y1; ++y)
@@ -241,16 +280,33 @@ NSTextField* readout(NSFont* font, int color) {
 - (void)mouseMoved:(NSEvent*)event {
     spectral::Point p = [self gridPoint:event];
     _hover.stringValue = [NSString stringWithFormat:@"%.3f s     %.1f Hz", p.x * seconds / columns, frequency(p.y)];
+    if (_panel.hidden || _drawing) return;
+    Brush brush = _panel.brush;
+    const double sx = self.plot.size.width / columns, sy = self.plot.size.height / bands;
+    CGMutablePathRef path = CGPathCreateMutable();
+    for (int i = 0; i < brush.count(); ++i) {
+        double y = p.y + brush.offset(i);
+        if (y > bands - 1) continue;
+        CGRect dot = CGRectMake((p.x + 0.5)*sx, (y + 0.5)*sy, 0, 0);
+        CGPathAddEllipseInRect(path, nullptr, CGRectInset(dot, -Painting::radiusX*sx, -Painting::radiusY*sy));
+    }
+    _preview.path = path;
+    CGPathRelease(path);
 }
-- (void)mouseExited:(NSEvent*)event { _hover.stringValue = @""; }
+- (void)mouseExited:(NSEvent*)event {
+    _hover.stringValue = @"";
+    _preview.path = nil;
+}
 
 - (void)mouseDown:(NSEvent*)event {
     if (!NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.plot)) return;
     [self.window makeFirstResponder:self];
     _drawing = YES;
+    _preview.path = nil;
+    _stroke = _panel.hidden ? Brush{} : _panel.brush;
     _previous = [self gridPoint:event];
     BOOL erase = event.type == NSEventTypeRightMouseDown || (event.modifierFlags & NSEventModifierFlagControl);
-    _instrument->painting.beginStroke(_previous, erase);
+    _instrument->painting.beginStroke(_previous, erase, _stroke);
     [self refreshFrom:_previous to:_previous];
 }
 - (void)mouseDragged:(NSEvent*)event {

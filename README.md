@@ -1,10 +1,18 @@
 # Spectral Painter
 
-A standalone native Mac instrument with a single soft brush and a four-second looping spectrogram.
+A standalone native Mac instrument with freehand brushes and a four-second looping spectrogram.
 
 Drag across the canvas and press **Space** or click **Play**. A horizontal line holds a tone, a rising line sweeps upward, and stacked lines play together. Time runs left to right. The vertical axis is logarithmic from 55 to 7,040 Hz. Brighter pixels sound louder. You can keep drawing during playback.
 
 Right-drag or Control-drag to erase. **⌘Z** undoes a stroke or Clear. **Stop** returns to the beginning. The painting lives in memory and disappears when the window closes.
+
+## Brushes
+
+**Plain** draws a single soft stroke. **Chord** paints 2–12 notes together, including the root at the cursor. Hover to preview the notes. Use **−** and **+** to change the count and enter each interval in semitones above the root. Press Return or click the canvas to commit an edit. The default **4, 7** makes a major triad. Try **3, 7** for minor or **7, 12** for a fifth and an octave.
+
+The root moves freely with the cursor. For an interval of `s` semitones the target frequency is `cursor Hz × 2^(s/12)`. The logarithmic display makes that a constant vertical offset at every pitch. Fractional intervals (0.001–84 semitones) use the same soft brush between bands. The synth still has 48 bands per octave, so very close notes blend together. Notes above the top edge drop out until they return to range.
+
+Each chord stroke is one undo step. Erasing uses the selected brush, so switch to Plain to erase individual lines. Changing intervals affects future strokes.
 
 ## Build and launch
 

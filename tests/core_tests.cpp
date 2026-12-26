@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -35,6 +36,77 @@ void paintingTests() {
     CHECK(!image->at(0, 0));
 }
 
+void chordTests() {
+    Brush chord;
+    CHECK(chord.count() == 1 && chord.offset(0) == 0);
+    CHECK(!chord.addNote(-1) && !chord.addNote(0) && !chord.addNote(85));
+    CHECK(!chord.addNote(std::numeric_limits<double>::quiet_NaN()));
+    CHECK(chord.addNote(7) && chord.addNote(3.125));
+    CHECK(chord.height() == 28);
+    for (double root : {0.25, 88.375, 235.9}) {
+        CHECK(std::abs(frequency(root + chord.offset(2)) / frequency(root)
+                       - std::exp2(3.125 / 12.0)) < 1e-12);
+    }
+
+    // A freehand chord must exactly match independently translated plain
+    // strokes, even at fractional x, y and interval values.
+    auto image = std::make_unique<Painting>();
+    auto expected = std::make_unique<Painting>();
+    auto stroke = [](Painting& p, const Brush& brush, double dy, bool erase) {
+        p.beginStroke({10.75, 62.125 + dy}, erase, brush);
+        p.lineTo({62.25, 98.75 + dy});
+        p.lineTo({178.5, 36.375 + dy});
+    };
+    stroke(*image, chord, 0, false);
+    for (double dy : {0., 28., 12.5}) stroke(*expected, {}, dy, false);
+    for (int x = 0; x < 200; ++x)
+        for (int y = 0; y < bands; ++y)
+            CHECK(image->at(x, y) == expected->at(x, y));
+    stroke(*image, chord, 0, true);
+    for (int y = 0; y < bands; ++y) CHECK(!image->at(62, y));
+    image->undo();
+    CHECK(image->at(62, 127) > 220);
+    image->undo();
+    CHECK(!image->canUndo() && !image->at(62, 127));
+
+    Brush full;
+    for (int i = 1; i < Brush::maxNotes; ++i) CHECK(full.addNote(i * 3));
+    CHECK(!full.addNote(36));
+    image->beginStroke({200, 12}, false, full);
+    for (int i = 0; i < 12; ++i) CHECK(image->at(200, 12 + 12*i) == 255);
+    image->beginStroke({400, 325}, false, full);
+    CHECK(image->at(400, 325) == 255);
+    CHECK(!image->at(400, 336)); // skip off-canvas centers, never clamp
+    image->lineTo({500, 324});
+    CHECK(image->at(500, 336) == 255);
+}
+
+double magnitude(const std::vector<float>& audio, double hz, int rate) {
+    double real = 0, imag = 0;
+    for (size_t i = 0; i < audio.size(); ++i) {
+        const double phase = 6.283185307179586 * hz * i / rate;
+        real += audio[i] * std::cos(phase);
+        imag += audio[i] * std::sin(phase);
+    }
+    return std::hypot(real, imag) / audio.size();
+}
+
+void chordAudioTest() {
+    auto image = std::make_unique<Painting>();
+    Brush chord;
+    CHECK(chord.addNote(4) && chord.addNote(7));
+    image->beginStroke({0,144}, false, chord);
+    image->lineTo({columns - 1,144});
+    Synth synth(*image, 48000);
+    std::vector<float> audio(48000 * seconds);
+    synth.render(audio.data(), audio.size(), true);
+    for (int interval : {0, 4, 7}) {
+        const double hz = 440.0 * std::exp2(interval / 12.0);
+        CHECK(magnitude(audio, hz, 48000) > 0.04);
+    }
+    CHECK(magnitude(audio, 220, 48000) < 0.005);
+}
+
 void playbackTests(int rate) {
     auto image = std::make_unique<Painting>();
     Synth synth(*image, rate);
@@ -59,14 +131,9 @@ void playbackTests(int rate) {
     for (size_t i = 0; i < other.size(); i += 127)
         split.render(other.data() + i, std::min<size_t>(127, other.size() - i), true);
     CHECK(std::abs(split.position() - 173.0 / (rate * seconds)) < 1e-6);
-    double real = 0, imag = 0;
-    for (size_t i = 0; i < audio.size(); ++i) {
+    for (size_t i = 0; i < audio.size(); ++i)
         CHECK(std::abs(audio[i] - other[i]) < 1e-6);
-        const double phase = 6.283185307179586 * 440 * i / rate;
-        real += audio[i] * std::cos(phase);
-        imag += audio[i] * std::sin(phase);
-    }
-    CHECK(std::hypot(real, imag) / audio.size() > 0.04);
+    CHECK(magnitude(audio, 440, rate) > 0.04);
     split.render(other.data(), other.size(), false);
     CHECK(split.position() == 0);
     CHECK(std::all_of(other.begin() + rate / 200, other.end(), [](float f) { return f == 0; }));
@@ -90,6 +157,8 @@ void denseTest() {
 
 int main() {
     paintingTests();
+    chordTests();
+    chordAudioTest();
     for (int rate : {44100, 48000, 96000}) playbackTests(rate);
     denseTest();
 }
