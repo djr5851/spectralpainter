@@ -1,6 +1,9 @@
 #include "Synth.h"
+#include "../editor/BrushSettings.h"
+#include "../editor/Ink.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -13,6 +16,42 @@ using namespace spectral;
 
 bool silent(const std::vector<float>& data) {
     return std::all_of(data.begin(), data.end(), [](float v) { return v == 0; });
+}
+
+void editorTests() {
+    BrushSettings settings;
+    CHECK(settings.current().count() == 1);
+    settings.chord = true;
+    CHECK(settings.current().count() == 3);
+    CHECK(settings.current().offset(1) == 16 && settings.current().offset(2) == 28);
+    CHECK(settings.edit(1, "3,125") && settings.current().offset(1) == 12.5);
+    CHECK(!settings.edit(0, "5") && !settings.edit(3, "5"));
+    for (auto invalid : {"", "0", "-2", "85", "4abc", "inf", "nan"})
+        CHECK(!settings.edit(1, invalid));
+    CHECK(settings.current().offset(1) == 12.5);
+    settings.count = 12;
+    CHECK(settings.edit(11, "47.375"));
+    auto brush = settings.current();
+    CHECK(brush.height() == 189.5);
+
+    auto painting = std::make_unique<Painting>();
+    std::vector<Pixel> incremental(columns * bands), full(columns * bands);
+    auto compare = [&](Point a, Point b) {
+        InkBounds::stroke(a, b, brush).paint(*painting, incremental.data());
+        InkBounds{0, columns, 0, bands}.paint(*painting, full.data());
+        CHECK(std::memcmp(incremental.data(), full.data(), full.size() * sizeof(Pixel)) == 0);
+    };
+    Point a{0, 0}, b{152.1, 135.75}, c{columns-1, bands-1};
+    painting->beginStroke(a, false, brush);
+    compare(a,a);
+    CHECK(incremental[(bands-1)*columns].a == 255 && incremental[0].a == 0);
+    painting->lineTo(b);
+    compare(a,b);
+    painting->lineTo(c);
+    compare(b,c);
+    CHECK(incremental[columns-1].a == 255);
+    painting->beginStroke(b, true, brush);
+    compare(b,b);
 }
 
 void paintingTests() {
@@ -156,6 +195,7 @@ void denseTest() {
 }
 
 int main() {
+    editorTests();
     paintingTests();
     chordTests();
     chordAudioTest();

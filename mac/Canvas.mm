@@ -1,4 +1,5 @@
 #import "Canvas.h"
+#include "../editor/Ink.h"
 #import "ChordPanel.h"
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
@@ -32,18 +33,6 @@ void fill(NSRect rect, CGFloat radius, int color) {
 void line(CGFloat x1, CGFloat y1, CGFloat x2, CGFloat y2, int color) {
     [rgb(color) setStroke];
     [NSBezierPath strokeLineFromPoint:NSMakePoint(x1, y1) toPoint:NSMakePoint(x2, y2)];
-}
-
-// Premultiplied RGBA. Low-level ink blends into the grid beneath it.
-struct Pixel { uint8_t r, g, b, a; };
-Pixel colorForInk(int ink) {
-    constexpr Pixel stops[] = {{0,0,0,0}, {81,37,155,188}, {176,54,184,245},
-                               {247,76,119,255}, {255,134,77,255}, {255,207,114,255}, {255,252,204,255}};
-    double s = std::sqrt(ink / 255.0) * 6;
-    int i = std::min(5, int(s));
-    auto mix = [t = s - i](int a, int b) { return uint8_t(a + t * (b - a)); };
-    Pixel a = stops[i], b = stops[i+1];
-    return {mix(a.r,b.r), mix(a.g,b.g), mix(a.b,b.b), mix(a.a,b.a)};
 }
 
 NSTextField* readout(NSFont* font, int color) {
@@ -93,7 +82,6 @@ NSTextField* readout(NSFont* font, int color) {
     NSTextField *_time, *_hover;
     CALayer* _head;
     NSBitmapImageRep* _bitmap;
-    Pixel _palette[256];
     NSTrackingArea* _tracking;
     BOOL _drawing;
     spectral::Point _previous;
@@ -140,7 +128,6 @@ NSTextField* readout(NSFont* font, int color) {
         pixelsHigh:bands bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
         colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:columns * 4 bitsPerPixel:32];
     std::fill_n(reinterpret_cast<Pixel*>(_bitmap.bitmapData), columns * bands, Pixel{});
-    for (int i = 0; i < 256; ++i) _palette[i] = colorForInk(i);
     _head = [CALayer layer];
     _head.backgroundColor = rgb(0xffc399).CGColor;
     _head.hidden = YES;
@@ -229,14 +216,9 @@ NSTextField* readout(NSFont* font, int color) {
 }
 
 - (void)refreshFrom:(spectral::Point)a to:(spectral::Point)b {
-    const int x0 = std::max(0, int(std::min(a.x,b.x) - Painting::radiusX));
-    const int x1 = std::min(columns, int(std::max(a.x,b.x) + Painting::radiusX + 1));
-    const int y0 = std::max(0, int(std::min(a.y,b.y) - Painting::radiusY));
-    const int y1 = std::min(bands, int(std::max(a.y,b.y) + _stroke.height() + Painting::radiusY + 1));
-    auto* pixels = reinterpret_cast<Pixel*>(_bitmap.bitmapData);
-    for (int x = x0; x < x1; ++x)
-        for (int y = y0; y < y1; ++y)
-            pixels[(bands-1-y)*columns+x] = _palette[_instrument->painting.at(x,y)];
+    const auto region = InkBounds::stroke(a, b, _stroke);
+    region.paint(_instrument->painting, reinterpret_cast<Pixel*>(_bitmap.bitmapData));
+    const auto [x0, x1, y0, y1] = region;
     NSRect plot = self.plot;
     double sx = plot.size.width / columns, sy = plot.size.height / bands;
     [self setNeedsDisplayInRect:NSInsetRect(NSMakeRect(plot.origin.x + sx*x0, plot.origin.y + sy*y0,
