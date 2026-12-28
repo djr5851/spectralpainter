@@ -1,4 +1,5 @@
 #include "Instrument.h"
+#include "../editor/ProjectState.h"
 #include "IPlug_include_in_plug_src.h"
 
 using namespace iplug;
@@ -6,6 +7,9 @@ using namespace iplug::igraphics;
 
 SpectralPainter::SpectralPainter(const InstanceInfo& info)
     : Plugin(info, MakeConfig(0, 1)) {
+#ifdef VST3_API
+    processContextRequirements.needTransportState();
+#endif
     mMakeGraphicsFunc = [this] {
         return MakeGraphics(*this, PLUG_WIDTH, PLUG_HEIGHT, PLUG_FPS,
                             GetScaleForScreen(PLUG_WIDTH, PLUG_HEIGHT));
@@ -14,11 +18,46 @@ SpectralPainter::SpectralPainter(const InstanceInfo& info)
 }
 
 void SpectralPainter::OnReset() {
-    synth_.emplace(painting_, GetSampleRate());
+    const auto rate = GetSampleRate();
+    if (rate >= 8000 && rate <= 768000) synth_.emplace(painting_, rate);
+    else synth_.reset();
+    if (hostPlaying_) playing_.store(false);
+    hostPlaying_ = false;
     position_.store(0, std::memory_order_relaxed);
 }
 
+bool SpectralPainter::SerializeState(IByteChunk& chunk) const {
+    const auto bytes = spectral::saveProject(painting_, settings_);
+    const int size = static_cast<int>(bytes.size());
+    const int before = chunk.Size();
+    return chunk.PutBytes(bytes.data(), size) == before + size;
+}
+
+int SpectralPainter::UnserializeState(const IByteChunk& chunk, int startPos) {
+    if (startPos < 0 || startPos >= chunk.Size()) return -1;
+    const auto used = spectral::restoreProject(chunk.GetData() + startPos, chunk.Size() - startPos,
+                                               painting_, settings_);
+    if (!used) return -1;
+    refreshEditor();
+    return startPos + static_cast<int>(used);
+}
+
+void SpectralPainter::projectEdited() {
+#ifdef VST3_API
+    // Notify the host about edits that have no automatable parameter.
+    setDirty(true);
+#endif
+}
+
 void SpectralPainter::ProcessBlock(sample**, sample** outputs, int frames) {
+#ifdef VST3_API
+    // Follow transport changes while allowing manual audition between them.
+    const bool running = GetTransportIsRunning();
+    if (running != hostPlaying_) {
+        hostPlaying_ = running;
+        playing_.store(running);
+    }
+#endif
     const bool play = playing_.load(std::memory_order_relaxed);
     const int channels = NOutChansConnected();
     // iPlug can supply float or double buffers. Keep the synth mono and

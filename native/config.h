@@ -19,7 +19,8 @@
 #define PLUG_DOES_MIDI_IN 0
 #define PLUG_DOES_MIDI_OUT 0
 #define PLUG_DOES_MPE 0
-#define PLUG_DOES_STATE_CHUNKS 0
+#define PLUG_DOES_STATE_CHUNKS 1
+#define VST3_SUBCATEGORY "Instrument|Synth"
 #define PLUG_HAS_UI 1
 #define PLUG_WIDTH 1120
 #define PLUG_HEIGHT 660

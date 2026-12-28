@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(SpectralPainter VERSION 0.1.0 LANGUAGES CXX)
 
-add_library(spectral STATIC core/Painting.cpp core/Synth.cpp)
+add_library(spectral STATIC core/Painting.cpp core/Synth.cpp editor/ProjectState.cpp)
 target_include_directories(spectral PUBLIC core)
 target_compile_features(spectral PUBLIC cxx_std_17)
 set_target_properties(spectral PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -42,7 +42,8 @@ if(APPLE)
 endif()
 
 option(SPECTRAL_IPLUG "Build the native iPlug2 / NanoVG standalone" OFF)
-if(SPECTRAL_IPLUG)
+option(SPECTRAL_VST3 "Build the VST3 instrument alongside the iPlug2 standalone" OFF)
+if(SPECTRAL_IPLUG OR SPECTRAL_VST3)
     if(MSVC)
         set_property(TARGET spectral PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
         if(BUILD_TESTING)

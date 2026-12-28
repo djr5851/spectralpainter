@@ -44,6 +44,14 @@ void Painting::clear() {
     for (auto& cell : cells_) cell.store(0, std::memory_order_relaxed);
 }
 
+bool Painting::restore(const std::vector<uint8_t>& cells) noexcept {
+    if (cells.size() != cells_.size()) return false;
+    history_.clear();
+    for (size_t i = 0; i < cells_.size(); ++i)
+        cells_[i].store(cells[i], std::memory_order_relaxed);
+    return true;
+}
+
 void Painting::beginStroke(Point p, bool erase, const Brush& brush) {
     remember();
     brush_ = brush;

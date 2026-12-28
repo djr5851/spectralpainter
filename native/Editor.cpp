@@ -12,6 +12,7 @@ using namespace spectral;
 
 IColor rgb(int code) { return IColor::FromColorCode(code); }
 constexpr int accent = 0xffaa80, text = 0xf5f4f9, muted = 0xaeb0bf, ink = 0x241510;
+constexpr int editorTag = 1;
 const IRECT play{440, 18, 534, 54}, undo{911, 19, 999, 53}, clear{1008, 19, 1096, 53};
 const IRECT plain{24, 616, 108, 648}, chord{114, 616, 204, 648};
 const IRECT minusButton{34, 562, 66, 594}, plusButton{133, 562, 165, 594};
@@ -28,20 +29,29 @@ enum class Icon { None, Play, Stop, Plain, Chord };
 
 class Editor final : public IControl {
 public:
-    Editor(const IRECT& bounds, Painting& image, BrushSettings& settings,
+    Editor(const IRECT& bounds, SpectralPainter& owner, Painting& image, BrushSettings& settings,
            std::atomic<bool>& playing, std::atomic<float>& position)
-        : IControl(bounds), image_(image), settings_(settings), texture_(image),
+        : IControl(bounds), owner_(owner), image_(image), settings_(settings), texture_(image),
           playing_(playing), position_(position) {
         mDblAsSingleClick = true;
         SetTextEntryLength(12);
     }
 
     bool IsDirty() override {
-        return IControl::IsDirty() || (playing_.load() && progress_ != position_.load());
+        return IControl::IsDirty() || showingPlayhead_ != playing_.load() ||
+               (showingPlayhead_ && progress_ != position_.load());
+    }
+
+    void reload() {
+        drawing_ = false;
+        editing_ = 0;
+        texture_.refresh();
+        SetDirty(false);
     }
 
     void Draw(IGraphics& g) override {
         const bool running = playing_.load();
+        showingPlayhead_ = running;
         progress_ = running ? position_.load() : 0;
         drawHeader(g, running);
         drawPlot(g, running);
@@ -72,9 +82,14 @@ public:
         else if (clear.Contains(x,y)) {
             image_.clear();
             texture_.refresh();
-        } else if (plain.Contains(x,y)) settings_.chord = false;
-        else if (chord.Contains(x,y)) settings_.chord = true;
-        else if (settings_.chord) panelClick(x,y);
+            owner_.projectEdited();
+        } else if (plain.Contains(x,y) || chord.Contains(x,y)) {
+            bool selected = chord.Contains(x,y);
+            if (settings_.chord != selected) {
+                settings_.chord = selected;
+                owner_.projectEdited();
+            }
+        } else if (settings_.chord) panelClick(x,y);
         SetDirty(false);
     }
 
@@ -90,8 +105,10 @@ public:
     }
 
     void OnMouseUp(float x, float y, const IMouseMod& mod) override {
+        if (!drawing_) return;
         OnMouseDrag(x,y,0,0,mod);
         drawing_ = false;
+        owner_.projectEdited();
     }
 
     void OnMouseOver(float x, float y, const IMouseMod&) override {
@@ -122,7 +139,7 @@ public:
     }
 
     void OnTextEntryCompletion(const char* str, int) override {
-        if (str) settings_.edit(editing_, str);
+        if (str && settings_.edit(editing_, str)) owner_.projectEdited();
         SetDirty(false);
     }
 
@@ -144,12 +161,15 @@ private:
         drawing_ = false;
         image_.undo();
         texture_.refresh();
+        owner_.projectEdited();
         SetDirty(false);
     }
 
     void panelClick(float x, float y) {
+        const auto previous = settings_.count;
         if (minusButton.Contains(x,y) && settings_.count > 2) --settings_.count;
         if (plusButton.Contains(x,y) && settings_.count < Brush::maxNotes) ++settings_.count;
+        if (previous != settings_.count) owner_.projectEdited();
         for (int i = 1; i < settings_.count; ++i) {
             if (!field(i).Contains(x,y)) continue;
             editing_ = i;
@@ -257,6 +277,7 @@ private:
         }
     }
 
+    SpectralPainter& owner_;
     Painting& image_;
     BrushSettings& settings_;
     Texture texture_;
@@ -264,7 +285,7 @@ private:
     std::atomic<float>& position_;
     float progress_ = 0, mx_ = -1, my_ = -1;
     int editing_ = 0;
-    bool drawing_ = false, spaceHeld_ = false;
+    bool drawing_ = false, spaceHeld_ = false, showingPlayhead_ = false;
     spectral::Point last_{};
     Brush stroke_;
 };
@@ -277,7 +298,14 @@ void SpectralPainter::layout(IGraphics& g) {
     g.SetScaleConstraints(0.72f, 2.f);
     g.AttachPanelBackground(rgb(0x191a20));
     g.AttachCornerResizer(EUIResizerMode::Scale, false, rgb(0x525360), rgb(accent));
-    auto* editor = new Editor(g.GetBounds(), painting_, settings_, playing_, position_);
-    g.AttachControl(editor);
+    auto* editor = new Editor(g.GetBounds(), *this, painting_, settings_, playing_, position_);
+    g.AttachControl(editor, editorTag);
     g.SetKeyHandlerFunc([editor](const IKeyPress& key, bool up) { return editor->key(key, up); });
+}
+
+void SpectralPainter::refreshEditor() {
+    if (auto* ui = GetUI()) {
+        if (auto* control = ui->GetControlWithTag(editorTag))
+            static_cast<Editor*>(control)->reload();
+    }
 }

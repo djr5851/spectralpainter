@@ -1,10 +1,42 @@
 # Spectral Painter
 
-A native C++ instrument with freehand brushes and a four-second looping spectrogram. The iPlug2 standalone uses IGraphics and NanoVG. The original AppKit build is also available on macOS.
+A native C++ instrument with freehand brushes and a four-second looping spectrogram. The VST3 plugin and standalone app share an iPlug2 editor built with IGraphics and NanoVG. The original AppKit app is also available on macOS.
 
 Drag across the canvas and press **Space** or click **Play**. A horizontal line holds a tone, a rising line sweeps upward, and stacked lines play together. Time runs left to right. The vertical axis is logarithmic from 55 to 7,040 Hz. Brighter pixels sound louder. You can keep drawing during playback.
 
-Right-drag or Control-drag to erase. **⌘Z** on Mac or **Ctrl+Z** on Windows undoes a stroke or Clear. **Stop** returns to the beginning. The painting lives in memory and disappears when the window closes.
+Right-drag or Control-drag to erase. **⌘Z** on Mac or **Ctrl+Z** on Windows undoes a stroke or Clear. **Stop** returns to the beginning. A DAW may intercept keyboard shortcuts, so the editor also has Play and Undo buttons.
+
+## Using the VST3
+
+Insert **Spectral Painter** as a stereo instrument. Draw a stroke and click **Play** to audition it. Starting or stopping the DAW transport also starts or stops the loop on hosts that report transport changes. The loop runs freely for four seconds at a time, independent of the project tempo and playhead. It needs no MIDI notes. If the host suspends instruments while stopped, start the DAW transport to hear it.
+
+Save the DAW project to persist the painting, selected brush, note count and all interval values per instance. You can close the editor without losing the painting. Undo history, playback position and manual Play status are temporary. The standalone app keeps its painting only until quit.
+
+## Build the VST3
+
+Use Git, CMake and the platform toolchain described below. `SPECTRAL_VST3=ON` also builds the standalone. CMake downloads iPlug2 and the [Steinberg VST3 SDK](https://github.com/steinbergmedia/vst3sdk) into the build directory. The build does not install or replace plugins automatically.
+
+On macOS, run
+
+```sh
+cmake -S . -B build-vst -DSPECTRAL_VST3=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
+cmake --build build-vst --parallel
+ctest --test-dir build-vst --output-on-failure
+```
+
+Copy `build-vst/out/SpectralPainter.vst3` into `~/Library/Audio/Plug-Ins/VST3/`. The build targets the current Mac architecture and signs the bundle locally for development.
+
+On Windows, run from Developer PowerShell in the repository root
+
+```powershell
+cmake -S . -B build-vst -G "Visual Studio 17 2022" -A x64 -DSPECTRAL_VST3=ON
+cmake --build build-vst --config Release --parallel
+ctest --test-dir build-vst -C Release --output-on-failure
+```
+
+Copy the **entire** `build-vst\out\SpectralPainter.vst3` directory to a VST3 folder scanned by your DAW, such as `C:\Program Files\Common Files\VST3`. Keep the internal `Contents` folder intact. Restart the host or rescan plugins after installing.
+
+The `vst3_host` test loads the built module through the VST3 API, saves a painted chord, restores it in another instance and checks both the saved bytes and stereo audio against the portable synth.
 
 ## Brushes
 
@@ -29,7 +61,7 @@ The app uses Metal on macOS. Drag the bottom-right corner to scale the editor. O
 
 ## Windows setup
 
-The Windows build uses iPlug2's OpenGL renderer and is still untested. Install Git for Windows and Visual Studio 2022 or its Build Tools with **Desktop development with C++**. Include the MSVC x64 tools, a Windows SDK and CMake 3.21 or newer. The first configure downloads iPlug2 automatically. No separate plugin SDK is needed.
+The Windows build uses iPlug2's OpenGL renderer. Install Git for Windows and Visual Studio 2022 or its Build Tools with **Desktop development with C++**. Include the MSVC x64 tools, a Windows SDK and CMake 3.21 or newer. The first configure downloads iPlug2 automatically.
 
 Open Developer PowerShell for VS 2022 and run the following commands. If you've already cloned the repository, start in its root and skip the first two lines.
 
@@ -62,9 +94,10 @@ The Mac audio test exercises AVAudioEngine offline and needs access to macOS aud
 - `editor/Ink.h` maps brush intensities to premultiplied RGBA pixels for both apps. It updates just the CPU pixels touched by a stroke.
 - `native/Editor.cpp` implements the C++ IGraphics editor. `native/Texture.h` isolates the NanoVG calls. Edits are coalesced into one full texture upload per edited frame. The playhead and brush preview draw over the cached texture.
 - `native/Instrument.cpp` owns the painting independently of the editor and prepares the synth at the device sample rate. The audio callback copies mono samples to the connected outputs using fixed-size scratch space.
+- `editor/ProjectState.cpp` stores versioned, little-endian project data. Runs of blank pixels compress the painting. Restore validates the entire image and brush settings before changing the open project.
 
 ## Scope and dependencies
 
-The target currently builds a standalone app. VST3, AU, MIDI triggering, project state and host sync are future work. Closing the app discards the painting.
+AU, MIDI triggering, beat sync and seeking with the host playhead are future work.
 
 The standalone uses [iPlug2](https://github.com/iPlug2/iPlug2) and its bundled rendering and audio libraries. The build collects notices in `Notices.txt` inside the Mac bundle and alongside the Windows executable. The editor uses a system font and no WebView.

@@ -1,6 +1,7 @@
 #include "Synth.h"
 #include "../editor/BrushSettings.h"
 #include "../editor/Ink.h"
+#include "../editor/ProjectState.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -52,6 +53,50 @@ void editorTests() {
     CHECK(incremental[columns-1].a == 255);
     painting->beginStroke(b, true, brush);
     compare(b,b);
+}
+
+void projectTests() {
+    auto image = std::make_unique<Painting>();
+    auto restored = std::make_unique<Painting>();
+    BrushSettings settings, result;
+    auto blank = saveProject(*image, settings);
+    CHECK(blank.size() < 4096);
+    settings.chord = true;
+    settings.count = 12;
+    CHECK(settings.edit(1, "3.125") && settings.edit(11, "70.999"));
+    image->beginStroke({0,0}, false, settings.current());
+    image->lineTo({columns-1,bands-1});
+    settings.count = 4; // Slots hidden by the smaller chord must survive recall.
+    auto bytes = saveProject(*image, settings);
+    const auto size = bytes.size();
+    bytes.insert(bytes.end(), {1,0,0,0});
+    restored->beginStroke({33,27});
+    CHECK(restoreProject(bytes.data(), bytes.size(), *restored, result) == size);
+    CHECK(!restored->canUndo());
+    CHECK(result.chord && result.count == 4 && result.intervals == settings.intervals);
+    for (int x = 0; x < columns; ++x)
+        for (int y = 0; y < bands; ++y)
+            CHECK(image->at(x,y) == restored->at(x,y));
+
+    // Reject malformed chunks without modifying the open project or undo stack.
+    restored->beginStroke({0,0}, true);
+    const auto intact = saveProject(*restored, result);
+    for (size_t cut : {size_t(0), size_t(1), size_t(44), size/2, size-1})
+        CHECK(!restoreProject(bytes.data(), cut, *restored, result));
+    for (int field : {0, 4, 5, 9, 10, 13}) {
+        auto corrupt = bytes;
+        corrupt[field] = 255;
+        CHECK(!restoreProject(corrupt.data(), corrupt.size(), *restored, result));
+    }
+    CHECK(saveProject(*restored, result) == intact && restored->canUndo());
+    CHECK(restoreProject(blank.data(), blank.size(), *restored, result) == blank.size());
+    CHECK(!result.chord && !restored->canUndo() && saveProject(*restored, result) == blank);
+
+    std::vector<uint8_t> dense(columns * bands, 255);
+    CHECK(image->restore(dense));
+    bytes = saveProject(*image, settings);
+    CHECK(restoreProject(bytes.data(), bytes.size(), *restored, result) == bytes.size());
+    CHECK(saveProject(*restored, result) == bytes);
 }
 
 void paintingTests() {
@@ -195,6 +240,7 @@ void denseTest() {
 }
 
 int main() {
+    projectTests();
     editorTests();
     paintingTests();
     chordTests();

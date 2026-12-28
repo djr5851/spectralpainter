@@ -47,6 +47,8 @@ public:
     void beginStroke(Point p, bool erase = false, const Brush& brush = {});
     void lineTo(Point p) noexcept;
     void clear();
+    // Validated project data uses the same column-major order as the grid.
+    bool restore(const std::vector<uint8_t>& cells) noexcept;
     bool canUndo() const noexcept { return !history_.empty(); }
     void undo();
 
